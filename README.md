@@ -2,9 +2,9 @@
 
 Windows 10／11 x64 免安裝音樂播放器，以 Rust 開發，效能優先，介面參考千千靜聽。
 
-目前狀態：1.3.0，支援曲目多選、跨頁全選、右鍵批次加入清單與檔案定位；修復手動下一首忽略隨機設定。文件日期：2026-10-25。
+目前原始碼版本：1.3.1，修復少量異常 MP3 封包造成整首播放中止。文件日期：2026-12-07。
 
-[下載 Windows x64 免安裝版](https://github.com/alan52013141314/EPlayer/releases/latest)
+[下載已發布的 Windows x64 免安裝版](https://github.com/hozumikiruse/EPlayer/releases/latest)（請以 Release 標示版本為準）。
 
 ## 從原始碼建置
 
@@ -17,9 +17,11 @@ cargo test --locked
 
 原始碼包含 `vendor/eframe` 的必要修補與原始授權文字；請勿刪除該目錄。一般 WAV／FLAC／MP3 可直接播放；完整 AAC／M4A／Opus 支援需要 FFmpeg／FFprobe，放在執行檔旁的 `tools` 目錄，或以 `EPLAYER_MEDIA_TOOLS` 指定工具資料夾。公開 release 已附帶工具與授權文件。
 
-自行封裝時，將 FFmpeg 9.0.2 essentials build 解壓至 `vendor/ffmpeg/ffmpeg-9.0.2-essentials_build`，再執行 `./scripts/package.ps1 -Label 1.3.0 -ReleaseDirectory target/release`。使用者資料、音樂檔及本機 verification 原始紀錄不包含在公開儲存庫；驗收摘要見 docs/ACCEPTANCE.md。
+自行封裝時，將 FFmpeg 9.0.2 essentials build 解壓至 `vendor/ffmpeg/ffmpeg-9.0.2-essentials_build`，再執行 `./scripts/package.ps1 -Label 1.3.1 -ReleaseDirectory target/release`。使用者資料、音樂檔及本機 verification 原始紀錄不包含在公開儲存庫；驗收摘要見 docs/ACCEPTANCE.md。
 
 ## 文件入口
+
+- [PR-007：MP3 異常封包恢復](docs/PR-007-MP3-Recovery.md)：重現原因、容錯處理與回歸驗證。
 
 - [PR-006：曲目多選與右鍵操作](docs/PR-006-Track-Selection.md)：全選範圍、批次清單、檔案定位與隨機切歌修正。
 

@@ -82,6 +82,7 @@ impl AudioReader {
     }
 
     pub fn next_packet(&mut self) -> Result<Option<Vec<f32>>> {
+        let mut damaged_packets = 0;
         loop {
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
@@ -93,7 +94,16 @@ impl AudioReader {
             if packet.track_id() != self.track_id {
                 continue;
             }
-            let decoded = self.decoder.decode(&packet)?;
+            let decoded = match self.decoder.decode(&packet) {
+                Ok(decoded) => decoded,
+                // The demuxer has already consumed this packet. A malformed
+                // frame does not make the remaining audio undecodable.
+                Err(Error::DecodeError(_)) if damaged_packets < 32 => {
+                    damaged_packets += 1;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             let spec = *decoded.spec();
             self.info.sample_rate = spec.rate;
             self.info.channels = spec.channels.count();
@@ -184,4 +194,60 @@ fn open_format(path: &Path) -> Result<(Box<dyn FormatReader>, TrackInfo)> {
         info.duration = time.seconds as f64 + time.frac;
     }
     Ok((probed.format, info))
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    const TONE: &[u8] = include_bytes!("../tests/fixtures/tone.mp3");
+
+    fn fixture(corrupt: std::ops::Range<usize>, name: &str) -> std::path::PathBuf {
+        let mut bytes = TONE.to_vec();
+        let mut offset = 0;
+        let mut frame = 0;
+        while offset + 4 <= bytes.len() {
+            assert_eq!(bytes[offset], 0xff);
+            let length = 144 * 128_000 / 44_100 + usize::from((bytes[offset + 2] >> 1) & 1);
+            if corrupt.contains(&frame) {
+                // MPEG-1 Layer II, 128 kbps: same frame size/duration, wrong layer
+                // for this MP3 decoder. Keep following valid frames untouched.
+                bytes[offset + 1] = (bytes[offset + 1] & !6) | 4;
+                bytes[offset + 2] = (bytes[offset + 2] & 15) | 0x80;
+            }
+            offset += length;
+            frame += 1;
+        }
+        let path = std::env::temp_dir().join(format!(
+            "eplayer-recovery-{}-{name}.mp3",
+            std::process::id()
+        ));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+    fn decode(path: &Path) -> Result<usize> {
+        let mut reader = AudioReader::open(path)?;
+        let mut frames = 0;
+        while let Some(samples) = reader.next_packet()? {
+            assert!(samples.iter().all(|s| s.is_finite()));
+            frames += samples.len() / reader.info.channels;
+        }
+        Ok(frames)
+    }
+    #[test]
+    fn damaged_packet_does_not_discard_remaining_song() {
+        let clean = fixture(0..0, "clean");
+        let damaged = fixture(12..13, "single");
+        let clean_frames = decode(&clean).unwrap();
+        let result = decode(&damaged);
+        std::fs::remove_file(clean).unwrap();
+        std::fs::remove_file(damaged).unwrap();
+        assert_eq!(result.unwrap(), clean_frames - 1152);
+    }
+    #[test]
+    fn persistent_decode_errors_still_fail() {
+        let damaged = fixture(4..40, "persistent");
+        let result = decode(&damaged);
+        std::fs::remove_file(damaged).unwrap();
+        assert!(result.is_err());
+    }
 }

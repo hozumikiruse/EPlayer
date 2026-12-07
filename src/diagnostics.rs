@@ -637,3 +637,73 @@ pub fn manual_next_test(path: PathBuf) -> Result<()> {
     );
     Ok(())
 }
+
+pub fn damaged_audio_test(path: PathBuf) -> Result<()> {
+    let mut source = crate::media::MediaReader::open(&path)?;
+    let duration = source.info().duration;
+    for seconds in [0.0, 110.0, 115.0, 225.0, 230.0] {
+        anyhow::ensure!(
+            seconds < duration,
+            "Recovery test needs the full-length fixture"
+        );
+        if seconds > 0.0 {
+            source.seek(seconds)?;
+        }
+        let mut frames = 0;
+        while let Some(samples) = source.next_packet()? {
+            anyhow::ensure!(
+                samples.iter().all(|s| s.is_finite()),
+                "Non-finite recovered samples"
+            );
+            frames += samples.len() / source.info().channels;
+        }
+        anyhow::ensure!(frames > 0, "No audio after seek to {seconds}");
+        if seconds == 0.0 {
+            anyhow::ensure!(
+                frames as f64 / source.info().sample_rate as f64 > duration * 0.95,
+                "Recovery discarded the remaining song"
+            );
+        }
+        println!(
+            "{}",
+            serde_json::json!({"seek_seconds":seconds,"decoded_frames":frames,"sample_rate":source.info().sample_rate})
+        );
+    }
+    let engine = AudioEngine::new()?;
+    engine.set_volume(0.0);
+    engine.send(Command::Queue(vec![path], 0));
+    wait_for(&engine, || engine.position() > 0.1)?;
+    for seconds in [110.0, 225.0] {
+        engine.send(Command::Seek(seconds));
+        wait_for(&engine, || {
+            engine.position() >= seconds && engine.position() < seconds + 1.0
+        })?;
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while engine.position() < seconds + 6.0 {
+            for event in engine.events.try_iter() {
+                if let Event::Error(error) = event {
+                    bail!(error);
+                }
+            }
+            anyhow::ensure!(
+                Instant::now() < deadline,
+                "Playback stopped at damaged section"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        println!(
+            "{}",
+            serde_json::json!({"played_from":seconds,"played_through":engine.position()})
+        );
+    }
+    let underruns = engine.state.underruns.load(Ordering::Relaxed);
+    anyhow::ensure!(
+        underruns == 0,
+        "Recovery caused audio underruns: {underruns}"
+    );
+    println!(
+        "{}",
+        serde_json::json!({"damaged_audio_test":"passed","underruns":underruns})
+    );
+    Ok(())
+}

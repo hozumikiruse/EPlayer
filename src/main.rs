@@ -36,6 +36,13 @@ fn main() {
 
 fn run() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|x| x == "--damaged-audio-test") {
+        return diagnostics::damaged_audio_test(
+            args.get(2)
+                .ok_or_else(|| anyhow::anyhow!("Missing recovery fixture"))?
+                .into(),
+        );
+    }
     if args.get(1).is_some_and(|x| x == "--manual-next-test") {
         return diagnostics::manual_next_test(
             args.get(2)
